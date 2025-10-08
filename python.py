@@ -183,3 +183,95 @@ if uploaded_file is not None:
 
 else:
     st.info("Vui lòng tải lên file Excel để bắt đầu phân tích.")
+import streamlit as st
+from google import genai
+from google.genai import types
+
+# --- Cấu hình API và Mô hình ---
+# Lưu ý: Cần đảm bảo biến môi trường GEMINI_API_KEY đã được thiết lập.
+# Hoặc bạn có thể thiết lập trực tiếp: client = genai.Client(api_key="YOUR_API_KEY")
+try:
+    client = genai.Client()
+except Exception as e:
+    st.error(f"Lỗi khởi tạo Gemini Client: {e}")
+    st.stop() # Dừng ứng dụng nếu không thể khởi tạo client
+
+# Tên mô hình bạn muốn sử dụng
+MODEL_NAME = "gemini-2.5-flash"
+
+# --- Khởi tạo Streamlit UI cơ bản ---
+st.set_page_config(page_title="Ứng dụng Chatbot Streamlit với Gemini", layout="wide")
+st.title("🤖 Chatbot Tương tác với Gemini trên Streamlit")
+st.markdown("Sử dụng mô hình **`{MODEL_NAME}`** để trò chuyện.")
+
+# --- 1. Khởi tạo State cho Chat (Quan trọng) ---
+# Kiểm tra nếu 'messages' chưa có trong session_state thì khởi tạo
+if "messages" not in st.session_state:
+    st.session_state.messages = [] # Danh sách lưu lịch sử trò chuyện (user và model)
+
+# Kiểm tra nếu 'chat_session' chưa có thì khởi tạo một Chat Session mới
+# Việc dùng chat_session giúp duy trì ngữ cảnh hội thoại
+if "chat_session" not in st.session_state:
+    try:
+        st.session_state.chat_session = client.chats.create(model=MODEL_NAME)
+    except Exception as e:
+        st.error(f"Lỗi khi khởi tạo Chat Session với Gemini: {e}")
+        # Thêm một tin nhắn khởi tạo ban đầu
+        st.session_state.messages.append({"role": "model", "content": "Xin chào! Tôi là Gemini. Bạn muốn hỏi gì hôm nay?"})
+
+# --- 2. Hiển thị Lịch sử Trò chuyện ---
+for message in st.session_state.messages:
+    # Dùng st.chat_message để hiển thị tin nhắn với avatar phù hợp
+    with st.chat_message(message["role"]):
+        st.write(message["content"])
+
+# --- 3. Xử lý Đầu vào (Input) của Người dùng ---
+# Tạo một khung nhập liệu cho người dùng
+if prompt := st.chat_input("Nhập tin nhắn của bạn ở đây..."):
+    # 3.1. Thêm tin nhắn của người dùng vào lịch sử (state)
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    
+    # 3.2. Hiển thị tin nhắn người dùng ngay lập tức
+    with st.chat_message("user"):
+        st.write(prompt)
+
+    # 3.3. Gọi API Gemini để lấy phản hồi
+    with st.chat_message("model"):
+        # Tạo một placeholder để hiển thị phản hồi streaming (nếu có) hoặc khi đang chờ
+        response_placeholder = st.empty()
+        
+        try:
+            # Gửi tin nhắn đến Chat Session đã duy trì ngữ cảnh
+            response_stream = st.session_state.chat_session.send_message_stream(prompt)
+            
+            # Xử lý phản hồi theo kiểu streaming (hiển thị từng phần)
+            full_response = ""
+            for chunk in response_stream:
+                if chunk.text:
+                    full_response += chunk.text
+                    # Cập nhật placeholder
+                    response_placeholder.markdown(full_response + "▌") # Thêm con trỏ nhấp nháy cho hiệu ứng đánh máy
+            
+            # Hiển thị phản hồi hoàn chỉnh
+            response_placeholder.markdown(full_response)
+            
+            # 3.4. Thêm phản hồi của mô hình vào lịch sử (state)
+            st.session_state.messages.append({"role": "model", "content": full_response})
+            
+        except Exception as e:
+            error_message = f"Đã xảy ra lỗi khi gọi Gemini API: {e}"
+            response_placeholder.error(error_message)
+            st.session_state.messages.append({"role": "model", "content": error_message}) # Thêm thông báo lỗi vào lịch sử
+
+# --- Phần Thêm: Nút Xóa Lịch sử ---
+st.sidebar.title("Quản lý Phiên")
+if st.sidebar.button("🗑️ Xóa Lịch sử Trò chuyện & Bắt đầu lại"):
+    st.session_state.messages = []
+    # Khởi tạo lại Chat Session để xóa ngữ cảnh
+    try:
+        st.session_state.chat_session = client.chats.create(model=MODEL_NAME)
+        st.rerun() # Tải lại ứng dụng
+    except Exception as e:
+        st.sidebar.error(f"Không thể khởi tạo lại Chat Session: {e}")
+
+# Giữ nguyên các đoạn mã khác: Không có đoạn mã nào bị xóa hoặc thay đổi ngoài phần bổ sung Chatbot.
